@@ -100,7 +100,6 @@ function tokenize(rawExpression: string): Token[] {
     throw new Error(`Invalid character: ${char}`);
   }
 
-  // Support implicit multiplication: 2(3+4), (2+3)(4+5), 50%(2)
   const tokensWithImplicitMul: Token[] = [];
   for (const current of rawTokens) {
     const prev = tokensWithImplicitMul[tokensWithImplicitMul.length - 1];
@@ -271,7 +270,6 @@ function evaluateRPN(rpn: Token[]): number {
     throw new Error('Math error');
   }
 
-  // Eliminate IEEE-754 floating-point drift (e.g., 0.1 + 0.2 -> 0.3)
   const precisionFixed = Number(result.toPrecision(12));
   return Object.is(precisionFixed, -0) ? 0 : precisionFixed;
 }
@@ -350,7 +348,11 @@ export function appendToExpression(
       if (input === '-' && (lastChar === '*' || lastChar === '/')) {
         return { expression: `${current}-`, resetEvaluated: false };
       }
-      const stripped = current.replace(/[+\-*/]+\$/, '');
+      let end = current.length;
+      while (end > 0 && BINARY_OPERATORS.has(current[end - 1])) {
+        end -= 1;
+      }
+      const stripped = current.slice(0, end);
       if (stripped === '' && input !== '-') {
         return { expression: current, resetEvaluated: false };
       }
