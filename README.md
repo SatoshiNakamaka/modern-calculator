@@ -4,7 +4,7 @@
 A production-quality calculator built with **React**, **TypeScript**, and **Vite**, featuring a custom mathematical expression parser (no `eval()`), keyboard support, persistent calculation history, light/dark themes, automated testing, and CI/CD deployment to GitHub Pages.
 
 ## Live Demo
-https://<your-username>.github.io/modern-calculator/
+https://<satoshinakama>.github.io/modern-calculator/
 
 ## Features
 - **Custom Math Engine (No `eval()`)**: Uses a tokenizer, Dijkstra's Shunting-Yard algorithm, and a Reverse Polish Notation (RPN) stack evaluator for accurate operator precedence, parentheses, unary negatives, percentages, and implicit multiplication.
