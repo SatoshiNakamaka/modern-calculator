@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Display } from './components/Display';
 import { Keypad } from './components/Keypad';
 import { HistoryPanel } from './components/HistoryPanel';
 import { ThemeToggle } from './components/ThemeToggle';
+import { AuthPage } from './components/AuthPage';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
   appendToExpression,
@@ -11,10 +12,24 @@ import {
   tryPreviewExpression,
   type HistoryItem,
 } from './utils/calculatorEngine';
+import {
+  filterActiveHistory,
+  type CloudHistoryItem,
+} from './utils/historyRetention';
+import {
+  loginUser,
+  logoutUser,
+  registerUser,
+  subscribeToAuth,
+  type AuthUser,
+} from './services/authService';
+import {
+  addUserHistoryItem,
+  clearUserHistory,
+  subscribeToUserHistory,
+} from './services/historyService';
 
 type Theme = 'light' | 'dark';
-
-const MAX_HISTORY_ITEMS = 50;
 
 const ALLOWED_KEYS = new Set([
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
@@ -34,15 +49,106 @@ function getSystemTheme(): Theme {
 }
 
 export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
   const [expression, setExpression] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [justEvaluated, setJustEvaluated] = useState(false);
-  const [history, setHistory] = useLocalStorage<HistoryItem[]>('calc-history', []);
+
+  const [history, setHistory] = useState<CloudHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
   const [theme, setTheme] = useLocalStorage<Theme>('calc-theme', getSystemTheme);
+  const suppressAuthRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth((nextUser) => {
+      if (suppressAuthRef.current) return;
+      setUser(nextUser);
+      setAuthLoading(false);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setHistory([]);
+      setHistoryLoading(false);
+      setHistoryError(null);
+      return;
+    }
+
+    setHistoryLoading(true);
+    setHistoryError(null);
+
+    const unsubscribe = subscribeToUserHistory(
+      user.uid,
+      (items) => {
+        setHistory(items);
+        setHistoryLoading(false);
+      },
+      (errMsg) => {
+        setHistoryError(errMsg);
+        setHistoryLoading(false);
+      }
+    );
+
+    const expiryTimer = window.setInterval(() => {
+      setHistory((prev) => filterActiveHistory(prev));
+    }, 60_000);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(expiryTimer);
+    };
+  }, [user]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, [setTheme]);
+
+  const handleSwitchAuthMode = useCallback((nextMode: 'login' | 'signup') => {
+    setAuthNotice(null);
+    setAuthMode(nextMode);
+  }, []);
+
+  const handleSignup = useCallback(async (email: string, password: string) => {
+    suppressAuthRef.current = true;
+    try {
+      await registerUser(email, password);
+      setUser(null);
+      setAuthMode('login');
+      setAuthNotice(
+        'Account created successfully. Please log in with your credentials.'
+      );
+    } finally {
+      suppressAuthRef.current = false;
+    }
+  }, []);
+
+  const handleLogin = useCallback(async (email: string, password: string) => {
+    const loggedInUser = await loginUser(email, password);
+    setAuthNotice(null);
+    setUser(loggedInUser);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await logoutUser();
+    setUser(null);
+    setExpression('');
+    setError(null);
+    setJustEvaluated(false);
+    setAuthMode('login');
+    setAuthNotice('You have been logged out.');
+  }, []);
 
   const handleInput = useCallback(
     (value: string) => {
@@ -71,26 +177,25 @@ export default function App() {
   }, []);
 
   const handleEvaluate = useCallback(() => {
-    if (!expression.trim()) return;
+    if (!expression.trim() || !user) return;
 
     try {
       const numericResult = evaluateExpression(expression);
       const formatted = formatResult(numericResult);
-      const entry: HistoryItem = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        expression,
-        result: formatted,
-        timestamp: Date.now(),
-      };
+      const evaluatedExpression = expression;
 
-      setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ITEMS));
       setExpression(formatted);
       setError(null);
       setJustEvaluated(true);
+      setHistoryError(null);
+
+      addUserHistoryItem(user.uid, evaluatedExpression, formatted).catch(() => {
+        setHistoryError('Could not save calculation to cloud history.');
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid expression');
     }
-  }, [expression, setHistory]);
+  }, [expression, user]);
 
   const handleHistorySelect = useCallback((item: HistoryItem) => {
     setExpression(item.result);
@@ -99,16 +204,24 @@ export default function App() {
   }, []);
 
   const handleClearHistory = useCallback(() => {
-    setHistory([]);
-  }, [setHistory]);
-
-  const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, [setTheme]);
+    if (!user) return;
+    setHistoryError(null);
+    clearUserHistory(user.uid).catch(() => {
+      setHistoryError('Could not clear cloud history right now.');
+    });
+  }, [user]);
 
   useEffect(() => {
+    if (!user) return;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
 
       const { key } = event;
 
@@ -138,7 +251,37 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleInput, handleEvaluate, handleBackspace, handleClear]);
+  }, [user, handleInput, handleEvaluate, handleBackspace, handleClear]);
+
+  if (authLoading) {
+    return (
+      <div className="app-shell">
+        <header className="app-header">
+          <h1>Calculator</h1>
+          <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
+        </header>
+        <main className="auth-layout">
+          <section className="auth-card loading-card" aria-live="polite">
+            <p>Loading your account...</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthPage
+        mode={authMode}
+        theme={theme}
+        notice={authNotice}
+        onToggleTheme={handleToggleTheme}
+        onSwitchMode={handleSwitchAuthMode}
+        onLogin={handleLogin}
+        onSignup={handleSignup}
+      />
+    );
+  }
 
   const preview =
     !justEvaluated && !error ? tryPreviewExpression(expression) : null;
@@ -147,7 +290,20 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <h1>Calculator</h1>
-        <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
+        <div className="header-actions">
+          <span className="user-badge" title={user.email}>
+            {user.email}
+          </span>
+          <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
+          <button
+            type="button"
+            className="logout-btn"
+            onClick={handleLogout}
+            aria-label="Log out"
+          >
+            Log out
+          </button>
+        </div>
       </header>
 
       <main className="app-layout">
@@ -167,6 +323,8 @@ export default function App() {
 
         <HistoryPanel
           history={history}
+          loading={historyLoading}
+          syncError={historyError}
           onSelect={handleHistorySelect}
           onClear={handleClearHistory}
         />
