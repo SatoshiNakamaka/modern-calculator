@@ -1,4 +1,4 @@
-# modern-calculator
+
 # Modern Calculator Web Application
 
 A production-quality calculator built with **React**, **TypeScript**, and **Vite**, featuring a custom mathematical expression parser (no `eval()`), keyboard support, persistent calculation history, light/dark themes, automated testing, and CI/CD deployment to GitHub Pages.
