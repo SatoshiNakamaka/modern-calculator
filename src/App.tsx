@@ -16,6 +16,11 @@ type Theme = 'light' | 'dark';
 
 const MAX_HISTORY_ITEMS = 50;
 
+const ALLOWED_KEYS = new Set([
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  '.', '(', ')', '+', '-', '*', '/', '%',
+]);
+
 function getSystemTheme(): Theme {
   if (
     typeof window !== 'undefined' &&
@@ -107,7 +112,7 @@ export default function App() {
 
       const { key } = event;
 
-      if (/^[0-9.()+\-*/%]\$/.test(key)) {
+      if (ALLOWED_KEYS.has(key)) {
         event.preventDefault();
         handleInput(key);
         return;
