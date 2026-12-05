@@ -1,6 +1,4 @@
-### File 18: `.github/workflows/deploy.yml` (Add this LAST, after Step 3)
-```yaml
-name: Test, Build and Deploy to GitHub Pages
+name: Deploy Calculator
 
 on:
   push:
